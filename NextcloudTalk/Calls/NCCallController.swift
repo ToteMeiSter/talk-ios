@@ -154,7 +154,6 @@ internal class NCCallController: NSObject, NCPeerConnectionDelegate, NCSignaling
     private var localAudioTrack: RTCAudioTrack?
     private var localVideoTrack: RTCVideoTrack?
     private var localScreenTrack: RTCVideoTrack?
-    private var localVideoCaptureController: ARDCaptureController?
     private var videoDisabledDueToInterruption = false
 
     private let screensharingController = NCScreensharingController()
@@ -1001,11 +1000,15 @@ internal class NCCallController: NSObject, NCPeerConnectionDelegate, NCSignaling
 
     public func enableVideo(_ enable: Bool) {
         WebRTCCommon.shared.dispatch {
+            self.cameraController?.setCaptureEnabled(enable)
+
+            #if targetEnvironment(simulator)
             if enable {
-                self.localVideoCaptureController?.startCapture()
+                self.simulatorVideoCapturer?.startCapture()
             } else {
-                self.localVideoCaptureController?.stopCapture()
+                self.simulatorVideoCapturer?.stopCapture()
             }
+            #endif
 
             self.localVideoTrack?.isEnabled = enable
             self.sendMessageToAll(ofType: enable ? "videoOn" : "videoOff", withPayload: nil)
@@ -1391,7 +1394,7 @@ internal class NCCallController: NSObject, NCPeerConnectionDelegate, NCSignaling
 
         self.delegate?.callController(self, didCreateLocalVideoTrack: self.localVideoTrack)
 
-        let newCameraController = NCCameraController(videoSource: videoSource, videoCapturer: videoCapturer)
+        let newCameraController = NCCameraController(videoSource: videoSource, videoCapturer: videoCapturer, captureEnabled: !self.disableVideoAtStart)
         newCameraController.delegate = self
         self.cameraController = newCameraController
 
@@ -2629,6 +2632,19 @@ internal class NCCallController: NSObject, NCPeerConnectionDelegate, NCSignaling
         }
 
         return sessions
+    }
+
+    // Static, so the name the peer sent is used even while there is no call controller
+    static func actor(for peer: NCPeerConnection, using callController: NCCallController?) -> TalkActor {
+        WebRTCCommon.shared.assertQueue()
+
+        let actor = callController?.getActor(fromSessionId: peer.peerId) ?? TalkActor()
+
+        if actor.rawDisplayName.isEmpty, let peerName = peer.peerName, !peerName.isEmpty {
+            actor.rawDisplayName = peerName
+        }
+
+        return actor
     }
 
     public func getActor(fromSessionId sessionId: String) -> TalkActor? {

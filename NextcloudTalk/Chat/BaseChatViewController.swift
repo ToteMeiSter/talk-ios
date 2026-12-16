@@ -1523,7 +1523,7 @@ import Toast
     }
 
     func didPressTranslate(for message: NCChatMessage) {
-        let translateMessageVC = MessageTranslationViewController(message: message.parsedMessage().string, availableTranslations: NCDatabaseManager.sharedInstance().availableTranslations(forAccountId: self.room.accountId))
+        let translateMessageVC = MessageTranslationViewController(message: message.parsedMessage().string, availableTranslations: NCDatabaseManager.sharedInstance().availableTranslations(forAccountId: self.room.accountId), account: self.account)
         self.presentWithNavigation(translateMessageVC, animated: true)
     }
 
@@ -1956,7 +1956,7 @@ import Toast
 
     // MARK: - ShareViewController Delegate
 
-    public func shareViewControllerDidCancel(_ viewController: ShareViewController) {
+    func shareViewControllerDidCancel(_ viewController: ShareViewController) {
         self.dismiss(animated: true)
     }
 
@@ -3833,6 +3833,8 @@ import Toast
     public func tableView(_ tableView: UITableView, prefetchRowsAt indexPaths: [IndexPath]) {
         guard tableView == self.tableView else { return }
 
+        let isClassified = self.room.isClassified
+
         for indexPath in indexPaths {
             guard let message = self.message(for: indexPath) else { continue }
 
@@ -3842,7 +3844,7 @@ import Toast
                       message.messageId != MessageSeparatorTableViewCell.chatBlockSeparatorId
                 else { return }
 
-                if message.containsURL() {
+                if !isClassified, message.containsURL() {
                     message.getReferenceData()
                 }
             }
@@ -4100,7 +4102,7 @@ import Toast
             }
         }
 
-        if message.containsURL() {
+        if !self.room.isClassified, message.containsURL() {
             height += 105
         }
 

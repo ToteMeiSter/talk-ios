@@ -591,7 +591,7 @@ final class LegacyChatBackgroundUploader: NSObject, URLSessionDelegate, URLSessi
         // The pinning check, the same as everywhere else in the app
         if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
            let serverTrust = challenge.protectionSpace.serverTrust,
-           CCCertificate.sharedManager().checkTrustedChallenge(challenge) {
+           NCCertificate.shared.checkTrustedChallenge(challenge) {
             completionHandler(.useCredential, URLCredential(trust: serverTrust))
         } else {
             completionHandler(.performDefaultHandling, nil)

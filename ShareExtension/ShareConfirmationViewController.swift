@@ -582,6 +582,9 @@ let kShareConfirmationMaxItems = 10
     public override func viewDidLoad() {
         super.viewDidLoad()
 
+        // Lets UI tests tell this inputbar apart from the chat's behind it
+        self.view.accessibilityIdentifier = "ShareConfirmationView"
+
         // Thumbnails are generated at the display scale, so they have to be regenerated when it changes.
         // Registered before the token guard below, which can return early.
         if #available(iOS 17.0, *) {
@@ -1709,7 +1712,7 @@ let kShareConfirmationMaxItems = 10
 
     public func authenticationChallenge(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         // The pinning check
-        if CCCertificate.sharedManager().checkTrustedChallenge(challenge) {
+        if NCCertificate.shared.checkTrustedChallenge(challenge) {
             completionHandler(.useCredential, URLCredential(trust: challenge.protectionSpace.serverTrust!))
         } else {
             completionHandler(.performDefaultHandling, nil)
