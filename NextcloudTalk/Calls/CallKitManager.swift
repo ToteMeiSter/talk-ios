@@ -43,7 +43,7 @@ public class CallKitManager: NSObject, CXProviderDelegate {
     }
 
     private static let maxRingingTimeSeconds: TimeInterval = 45.0
-    private static let checkCallStateEverySeconds: TimeInterval = 5.0
+    private static let checkCallStateEverySeconds: TimeInterval = 2.0
 
     public var calls: [UUID: CallKitCall] = [:] // uuid -> callKitCall
     private var hangUpTimers: [UUID: Timer] = [:] // uuid -> hangUpTimer
@@ -115,7 +115,7 @@ public class CallKitManager: NSObject, CXProviderDelegate {
         self.provider.configuration.includesCallsInRecents = value
     }
 
-    public func reportIncomingCall(_ token: String, withDisplayName displayName: String, forAccountId accountId: String, notificationId: Int = 0) {
+    public func reportIncomingCall(_ token: String, withDisplayName displayName: String, forAccountId accountId: String, notificationId: Int = 0, completion: @escaping () -> Void) {
         var protectedDataAvailable = "available"
 
         if !UIApplication.shared.isProtectedDataAvailable {
@@ -146,7 +146,7 @@ public class CallKitManager: NSObject, CXProviderDelegate {
         if activeAccount.accountId != accountId {
             if ongoingCalls {
                 // If there is an ongoing call then show a local notification
-                self.reportAndCancelIncomingCall(token, forAccountId: accountId, withLocalNotificationType: .cancelledCall)
+                self.reportAndCancelIncomingCall(token, forAccountId: accountId, withLocalNotificationType: .cancelledCall, completion: completion)
                 return
             } else {
                 // Change accounts if there are no ongoing calls
@@ -172,6 +172,8 @@ public class CallKitManager: NSObject, CXProviderDelegate {
         call.isRinging = true
 
         self.provider.reportNewIncomingCall(with: callUUID, update: update) { [weak self] error in
+            defer { completion() }
+
             guard let self else { return }
 
             if let error {
@@ -275,7 +277,7 @@ public class CallKitManager: NSObject, CXProviderDelegate {
         self.provider.reportCall(with: uuid, endedAt: nil, reason: .answeredElsewhere)
     }
 
-    private func reportAndCancelIncomingCall(_ token: String, forAccountId accountId: String, withLocalNotificationType notificationType: NCLocalNotificationType) {
+    private func reportAndCancelIncomingCall(_ token: String, forAccountId accountId: String, withLocalNotificationType notificationType: NCLocalNotificationType, completion: @escaping () -> Void) {
         NCLog.log("Report and cancel incoming call for token \(token).")
 
         let update = self.defaultCallUpdate()
@@ -287,6 +289,8 @@ public class CallKitManager: NSObject, CXProviderDelegate {
         call.update = update
 
         self.provider.reportNewIncomingCall(with: callUUID, update: update) { [weak self] error in
+            defer { completion() }
+
             guard let self else { return }
 
             if let error {
@@ -319,7 +323,7 @@ public class CallKitManager: NSObject, CXProviderDelegate {
         }
     }
 
-    public func reportIncomingCallForNonCallKitDevices(withPushNotification pushNotification: NCPushNotification) {
+    public func reportIncomingCallForNonCallKitDevices(withPushNotification pushNotification: NCPushNotification, completion: @escaping () -> Void) {
         NCLog.log("Report incoming call for non callkit device for token \(pushNotification.roomToken).")
 
         let update = self.defaultCallUpdate()
@@ -331,6 +335,8 @@ public class CallKitManager: NSObject, CXProviderDelegate {
         call.update = update
 
         self.provider.reportNewIncomingCall(with: callUUID, update: update) { [weak self] error in
+            defer { completion() }
+
             guard let self else { return }
 
             if let error {
@@ -350,7 +356,7 @@ public class CallKitManager: NSObject, CXProviderDelegate {
         }
     }
 
-    public func reportIncomingCallForOldAccount() {
+    public func reportIncomingCallForOldAccount(completion: @escaping () -> Void) {
         NCLog.log("Report incoming call for old account.")
 
         let update = self.defaultCallUpdate()
@@ -362,6 +368,8 @@ public class CallKitManager: NSObject, CXProviderDelegate {
         call.update = update
 
         self.provider.reportNewIncomingCall(with: callUUID, update: update) { [weak self] error in
+            defer { completion() }
+
             guard let self else { return }
 
             if let error {

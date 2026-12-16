@@ -10,7 +10,7 @@ import NextcloudKit
 import SwiftUI
 
 @objc(RoomsTableViewController)
-class RoomsTableViewController: UITableViewController, CCCertificateDelegate, UISearchBarDelegate, UISearchControllerDelegate, UISearchResultsUpdating, UserStatusViewDelegate {
+class RoomsTableViewController: UITableViewController, NCCertificateDelegate, UISearchBarDelegate, UISearchControllerDelegate, UISearchResultsUpdating, UserStatusViewDelegate {
 
     private enum RoomsFilter: Int {
         case all = 0
@@ -45,6 +45,8 @@ class RoomsTableViewController: UITableViewController, CCCertificateDelegate, UI
     private var filterButton: UIBarButtonItem?
     private var settingsButton: UIBarButtonItem!
     private var profileButton: UIButton!
+    // Owned by profileButton, so it goes away whenever the button is rebuilt
+    private weak var legacyBadge: UILabel?
     private var activeUserStatus: NCUserStatus?
     private var refreshRoomsTimer: Timer?
     private var nextRoomWithMentionIndexPath: IndexPath?
@@ -366,7 +368,7 @@ class RoomsTableViewController: UITableViewController, CCCertificateDelegate, UI
             if error.underlyingError.code == NSURLErrorServerCertificateUntrusted {
                 NSLog("Untrusted certificate")
                 DispatchQueue.main.async {
-                    CCCertificate.sharedManager().presentViewControllerCertificate(withTitle: error.underlyingError.localizedDescription, viewController: self, delegate: self)
+                    NCCertificate.shared.presentViewControllerCertificate(withError: error.underlyingError, viewController: self, delegate: self)
                 }
             }
         }
@@ -970,7 +972,7 @@ class RoomsTableViewController: UITableViewController, CCCertificateDelegate, UI
     }
 
     private func presentTagsAssignment(for room: NCRoom) {
-        let account = NCDatabaseManager.sharedInstance().activeAccount()
+        guard let account = room.account else { return }
         self.present(RoomTagsAssignmentView.viewController(for: room, withAccount: account), animated: true)
     }
 
@@ -1447,9 +1449,30 @@ class RoomsTableViewController: UITableViewController, CCCertificateDelegate, UI
             if #available(iOS 26.0, *) {
                 settingsButton.badge = .count(inactiveUnreadCount)
             } else {
-                settingsButton.legacyBadgeValue = "\(inactiveUnreadCount)"
+                setLegacyBadge(count: inactiveUnreadCount)
             }
         }
+    }
+
+    private func setLegacyBadge(count: Int) {
+        let badge = legacyBadge ?? UILabel()
+        badge.text = "\(count)"
+        badge.font = .systemFont(ofSize: 12)
+        badge.textColor = .white
+        badge.backgroundColor = .red
+        badge.textAlignment = .center
+        badge.sizeToFit()
+
+        let height = badge.frame.height + 6
+        let width = max(badge.frame.width, badge.frame.height) + 6
+        // Not above the button, the bar clips its custom views at the top
+        badge.frame = CGRect(x: profileButton.bounds.width - 10, y: 0, width: width, height: height)
+        badge.layer.cornerRadius = height / 2
+        badge.layer.masksToBounds = true
+
+        profileButton.clipsToBounds = false
+        profileButton.addSubview(badge)
+        legacyBadge = badge
     }
 
     // MARK: - Threads
@@ -1468,9 +1491,9 @@ class RoomsTableViewController: UITableViewController, CCCertificateDelegate, UI
         }
     }
 
-    // MARK: - CCCertificateDelegate
+    // MARK: - NCCertificateDelegate
 
-    func trustedCerticateAccepted() {
+    func trustedCertificateAccepted() {
         NCRoomsManager.shared.updateRooms(updatingUserStatus: false, onlyLastModified: false)
     }
 
@@ -1482,7 +1505,9 @@ class RoomsTableViewController: UITableViewController, CCCertificateDelegate, UI
                 return
             }
             Task { @MainActor in
-                let success = await NCAPIController.sharedInstance().setNotificationLevel(level: level, forRoom: room.token, forAccount: NCDatabaseManager.sharedInstance().activeAccount())
+                guard let account = room.account else { return }
+
+                let success = await NCAPIController.sharedInstance().setNotificationLevel(level: level, forRoom: room.token, forAccount: account)
                 if success {
                     NotificationPresenter.shared().present(text: NSLocalizedString("Updated notification settings", comment: ""), dismissAfterDelay: 5.0, includedStyle: .success)
                 } else {
@@ -1507,9 +1532,9 @@ class RoomsTableViewController: UITableViewController, CCCertificateDelegate, UI
     }
 
     private func archiveRoom(_ room: NCRoom) {
-        let activeAccount = NCDatabaseManager.sharedInstance().activeAccount()
+        guard let account = room.account else { return }
 
-        NCAPIController.sharedInstance().archiveRoom(room.token, forAccount: activeAccount) { success in
+        NCAPIController.sharedInstance().archiveRoom(room.token, forAccount: account) { success in
             if !success {
                 NSLog("Error archiving room")
             }
@@ -1519,9 +1544,9 @@ class RoomsTableViewController: UITableViewController, CCCertificateDelegate, UI
     }
 
     private func unarchiveRoom(_ room: NCRoom) {
-        let activeAccount = NCDatabaseManager.sharedInstance().activeAccount()
+        guard let account = room.account else { return }
 
-        NCAPIController.sharedInstance().unarchiveRoom(room.token, forAccount: activeAccount) { success in
+        NCAPIController.sharedInstance().unarchiveRoom(room.token, forAccount: account) { success in
             if !success {
                 NSLog("Error unarchiving room")
             }
@@ -1531,7 +1556,9 @@ class RoomsTableViewController: UITableViewController, CCCertificateDelegate, UI
     }
 
     private func markRoomAsRead(_ room: NCRoom) {
-        NCAPIController.sharedInstance().setChatReadMarker(room.lastMessage?.messageId ?? 0, inRoom: room.token, forAccount: NCDatabaseManager.sharedInstance().activeAccount()) { error, _ in
+        guard let account = room.account else { return }
+
+        NCAPIController.sharedInstance().setChatReadMarker(room.lastMessage?.messageId ?? 0, inRoom: room.token, forAccount: account) { error in
             if let error {
                 NSLog("Error marking room as read: %@", error.description)
             }
@@ -1540,7 +1567,9 @@ class RoomsTableViewController: UITableViewController, CCCertificateDelegate, UI
     }
 
     private func markRoomAsUnread(_ room: NCRoom) {
-        NCAPIController.sharedInstance().markChatAsUnread(inRoom: room.token, forAccount: NCDatabaseManager.sharedInstance().activeAccount()) { error in
+        guard let account = room.account else { return }
+
+        NCAPIController.sharedInstance().markChatAsUnread(inRoom: room.token, forAccount: account) { error in
             if let error {
                 NSLog("Error marking chat as unread: %@", error.description)
             }
@@ -1549,7 +1578,9 @@ class RoomsTableViewController: UITableViewController, CCCertificateDelegate, UI
     }
 
     private func addRoomToFavorites(_ room: NCRoom) {
-        NCAPIController.sharedInstance().addRoomToFavorites(room.token, forAccount: NCDatabaseManager.sharedInstance().activeAccount()) { error in
+        guard let account = room.account else { return }
+
+        NCAPIController.sharedInstance().addRoomToFavorites(room.token, forAccount: account) { error in
             if let error {
                 NSLog("Error adding room to favorites: %@", error.description)
             }
@@ -1558,7 +1589,9 @@ class RoomsTableViewController: UITableViewController, CCCertificateDelegate, UI
     }
 
     private func removeRoomFromFavorites(_ room: NCRoom) {
-        NCAPIController.sharedInstance().removeRoomFromFavorites(room.token, forAccount: NCDatabaseManager.sharedInstance().activeAccount()) { error in
+        guard let account = room.account else { return }
+
+        NCAPIController.sharedInstance().removeRoomFromFavorites(room.token, forAccount: account) { error in
             if let error {
                 NSLog("Error removing room from favorites: %@", error.description)
             }
@@ -1595,8 +1628,10 @@ class RoomsTableViewController: UITableViewController, CCCertificateDelegate, UI
             }
 
             Task { @MainActor in
+                guard let account = room.account else { return }
+
                 do {
-                    _ = try await NCAPIController.sharedInstance().removeSelf(fromRoom: room.token, forAccount: NCDatabaseManager.sharedInstance().activeAccount())
+                    _ = try await NCAPIController.sharedInstance().removeSelf(fromRoom: room.token, forAccount: account)
                 } catch let ocsError as OcsError {
                     if ocsError.responseStatusCode == 400 {
                         self.showLeaveRoomLastModeratorError(forRoom: room)
@@ -1818,8 +1853,8 @@ class RoomsTableViewController: UITableViewController, CCCertificateDelegate, UI
         favoriteAction.backgroundColor = UIColor(red: 0.97, green: 0.80, blue: 0.27, alpha: 1.0) // Favorite yellow
 
         // Mark room as read/unread
-        if NCDatabaseManager.sharedInstance().serverHasTalkCapability(.chatReadMarker) &&
-            (!room.isFederated || NCDatabaseManager.sharedInstance().serverHasTalkCapability(.chatReadLast)) {
+        if NCDatabaseManager.sharedInstance().serverHasTalkCapability(.chatReadMarker, forAccountId: room.accountId) &&
+            (!room.isFederated || NCDatabaseManager.sharedInstance().serverHasTalkCapability(.chatReadLast, forAccountId: room.accountId)) {
 
             let markReadAction = UIContextualAction(style: .normal, title: nil) { _, _, completionHandler in
                 if room.unreadMessages > 0 {
@@ -2079,7 +2114,7 @@ class RoomsTableViewController: UITableViewController, CCCertificateDelegate, UI
         actions.append(favAction)
 
         // Assign tags
-        if NCDatabaseManager.sharedInstance().serverHasTalkCapability(.conversationTags) {
+        if NCDatabaseManager.sharedInstance().serverHasTalkCapability(.conversationTags, forAccountId: room.accountId) {
             let tagsAction = UIAction(title: NSLocalizedString("Tags", comment: "'Tags' meaning 'Conversation tags'"), image: UIImage(systemName: "tag")) { [weak self] _ in
                 self?.contextMenuActionBlock = {
                     self?.presentTagsAssignment(for: room)
@@ -2090,8 +2125,8 @@ class RoomsTableViewController: UITableViewController, CCCertificateDelegate, UI
         }
 
         // Mark room as read/unread
-        if NCDatabaseManager.sharedInstance().serverHasTalkCapability(.chatReadMarker) &&
-            (!room.isFederated || NCDatabaseManager.sharedInstance().serverHasTalkCapability(.chatReadLast)) {
+        if NCDatabaseManager.sharedInstance().serverHasTalkCapability(.chatReadMarker, forAccountId: room.accountId) &&
+            (!room.isFederated || NCDatabaseManager.sharedInstance().serverHasTalkCapability(.chatReadLast, forAccountId: room.accountId)) {
             if room.unreadMessages > 0 {
                 // Mark room as read
                 let markReadAction = UIAction(title: NSLocalizedString("Mark as read", comment: ""), image: UIImage(systemName: "checkmark.bubble"), identifier: nil) { [weak self] _ in
@@ -2101,7 +2136,7 @@ class RoomsTableViewController: UITableViewController, CCCertificateDelegate, UI
                 }
 
                 actions.append(markReadAction)
-            } else if NCDatabaseManager.sharedInstance().serverHasTalkCapability(.chatUnread) {
+            } else if NCDatabaseManager.sharedInstance().serverHasTalkCapability(.chatUnread, forAccountId: room.accountId) {
                 // Mark room as unread
                 let markUnreadAction = UIAction(title: NSLocalizedString("Mark as unread", comment: ""), image: UIImage(named: "custom.bubble.badge"), identifier: nil) { [weak self] _ in
                     self?.contextMenuActionBlock = {
@@ -2114,7 +2149,7 @@ class RoomsTableViewController: UITableViewController, CCCertificateDelegate, UI
         }
 
         // Notification levels
-        if NCDatabaseManager.sharedInstance().serverHasTalkCapability(.notificationLevels) &&
+        if NCDatabaseManager.sharedInstance().serverHasTalkCapability(.notificationLevels, forAccountId: room.accountId) &&
             room.type != .changelog && room.type != .noteToSelf {
 
             var notificationActions: [UIMenuElement] = []
@@ -2130,7 +2165,9 @@ class RoomsTableViewController: UITableViewController, CCCertificateDelegate, UI
                     let newState = !(action.state == .on)
 
                     Task { @MainActor in
-                        let success = await NCAPIController.sharedInstance().setCallNotificationLevel(enabled: newState, forRoom: room.token, forAccount: NCDatabaseManager.sharedInstance().activeAccount())
+                        guard let account = room.account else { return }
+
+                        let success = await NCAPIController.sharedInstance().setCallNotificationLevel(enabled: newState, forRoom: room.token, forAccount: account)
                         if success {
                             NotificationPresenter.shared().present(text: NSLocalizedString("Updated notification settings", comment: ""), dismissAfterDelay: 5.0, includedStyle: .success)
                         } else {
@@ -2150,13 +2187,15 @@ class RoomsTableViewController: UITableViewController, CCCertificateDelegate, UI
             }
 
             // Important conversation
-            if NCDatabaseManager.sharedInstance().serverHasTalkCapability(.importantConversations) {
+            if NCDatabaseManager.sharedInstance().serverHasTalkCapability(.importantConversations, forAccountId: room.accountId) {
                 let importantConversationAction = UIAction(title: NSLocalizedString("Important conversation", comment: ""), image: nil, identifier: nil) { action in
                     let newState = !(action.state == .on)
 
                     Task { @MainActor in
+                        guard let account = room.account else { return }
+
                         do {
-                            _ = try await NCAPIController.sharedInstance().setImportantState(enabled: newState, forRoom: room.token, forAccount: NCDatabaseManager.sharedInstance().activeAccount())
+                            _ = try await NCAPIController.sharedInstance().setImportantState(enabled: newState, forRoom: room.token, forAccount: account)
                             NotificationPresenter.shared().present(text: NSLocalizedString("Updated notification settings", comment: ""), dismissAfterDelay: 5.0, includedStyle: .success)
                         } catch {
                             NSLog("Error setting call notification: %@", error.localizedDescription)
@@ -2179,13 +2218,15 @@ class RoomsTableViewController: UITableViewController, CCCertificateDelegate, UI
             }
 
             // Sensitive conversation
-            if NCDatabaseManager.sharedInstance().serverHasTalkCapability(.sensitiveConversations) {
+            if NCDatabaseManager.sharedInstance().serverHasTalkCapability(.sensitiveConversations, forAccountId: room.accountId) {
                 let sensitiveConversationAction = UIAction(title: NSLocalizedString("Sensitive conversation", comment: ""), image: nil, identifier: nil) { action in
                     let newState = !(action.state == .on)
 
                     Task { @MainActor in
+                        guard let account = room.account else { return }
+
                         do {
-                            _ = try await NCAPIController.sharedInstance().setSensitiveState(enabled: newState, forRoom: room.token, forAccount: NCDatabaseManager.sharedInstance().activeAccount())
+                            _ = try await NCAPIController.sharedInstance().setSensitiveState(enabled: newState, forRoom: room.token, forAccount: account)
                             NotificationPresenter.shared().present(text: NSLocalizedString("Updated notification settings", comment: ""), dismissAfterDelay: 5.0, includedStyle: .success)
                         } catch {
                             NSLog("Error setting call notification: %@", error.localizedDescription)
@@ -2222,7 +2263,7 @@ class RoomsTableViewController: UITableViewController, CCCertificateDelegate, UI
         }
 
         // Archive conversation
-        if NCDatabaseManager.sharedInstance().serverHasTalkCapability(.archivedConversationsV2) {
+        if NCDatabaseManager.sharedInstance().serverHasTalkCapability(.archivedConversationsV2, forAccountId: room.accountId) {
             if room.isArchived {
                 let unarchiveAction = UIAction(title: NSLocalizedString("Unarchive conversation", comment: ""), image: UIImage(systemName: "arrow.up.bin"), identifier: nil) { [weak self] _ in
                     self?.unarchiveRoom(room)
