@@ -185,8 +185,11 @@ class NCRoomsManager: NSObject, CallViewControllerDelegate {
 
             print("Finished rooms update with \(roomsWithNewMessages?.count ?? 0) rooms with new messages")
 
-            // When in low power mode, we only update the conversation list and don't load new messages for each room
-            guard !ProcessInfo.processInfo.isLowPowerModeEnabled, NCDatabaseManager.sharedInstance().serverHasTalkCapability(.chatKeepNotifications, forAccountId: account.accountId) else {
+            // In low power mode, or when the server turned preloading off, we only update the conversation list
+            guard !ProcessInfo.processInfo.isLowPowerModeEnabled,
+                  NCDatabaseManager.sharedInstance().serverHasTalkCapability(.chatKeepNotifications, forAccountId: account.accountId),
+                  NCDatabaseManager.sharedInstance().serverCapabilities(forAccountId: account.accountId)?.mobilePreloadChat ?? true
+            else {
                 completion?(nil)
                 return
             }
@@ -535,7 +538,9 @@ class NCRoomsManager: NSObject, CallViewControllerDelegate {
 
     public func updateLastCommonReadMessage(_ messageId: Int, forRoom room: NCRoom) {
         self.updateRoom(room, markingGroups: [.commonRead]) { managedRoom in
-            if messageId > managedRoom.lastCommonReadMessage {
+            // Upstream #2760: the server may legitimately lower the common read, accept any change.
+            // Stale responses are still blocked by the write ordering (markingGroups).
+            if messageId != managedRoom.lastCommonReadMessage {
                 managedRoom.lastCommonReadMessage = messageId
             }
         }

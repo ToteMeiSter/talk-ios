@@ -570,7 +570,7 @@ import SwiftUI
         NotificationCenter.default.addObserver(self, selector: #selector(didReceiveChatMessages(notification:)), name: NSNotification.Name.NCChatControllerDidReceiveChatMessages, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(didSendChatMessage(notification:)), name: NSNotification.Name.NCChatControllerDidSendChatMessage, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(didReceiveChatBlocked(notification:)), name: NSNotification.Name.NCChatControllerDidReceiveChatBlocked, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(didReceiveNewerCommonReadMessage(notification:)), name: NSNotification.Name.NCChatControllerDidReceiveNewerCommonReadMessage, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(didReceiveDifferentCommonReadMessage(notification:)), name: NSNotification.Name.NCChatControllerDidReceiveDifferentCommonReadMessage, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(didReceiveCallStartedMessage(notification:)), name: NSNotification.Name.NCChatControllerDidReceiveCallStartedMessage, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(didReceiveCallEndedMessage(notification:)), name: NSNotification.Name.NCChatControllerDidReceiveCallEndedMessage, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(didReceiveUpdateMessage(notification:)), name: NSNotification.Name.NCChatControllerDidReceiveUpdateMessage, object: nil)
@@ -617,7 +617,7 @@ import SwiftUI
         } else if isThreadViewController {
             barButtonsItems = [closeButton]
             // Thread edit menu
-            if let thread, thread.isThreadOwner(NCDatabaseManager.sharedInstance().activeAccount()) || room.canModerate {
+            if let thread, thread.isThreadOwner(self.account) || room.canModerate {
                 barButtonsItems.append(threadDetailsEditButton)
             }
             // Thread notifications
@@ -2331,14 +2331,14 @@ import SwiftUI
         self.startObservingRoomLobbyFlag()
     }
 
-    func didReceiveNewerCommonReadMessage(notification: Notification) {
+    func didReceiveDifferentCommonReadMessage(notification: Notification) {
         if notification.object as? NCChatController != self.chatController {
             return
         }
 
         guard let lastCommonReadMessage = notification.userInfo?["lastCommonReadMessage"] as? Int else { return }
 
-        if lastCommonReadMessage > self.room.lastCommonReadMessage {
+        if lastCommonReadMessage != self.room.lastCommonReadMessage {
             self.room.lastCommonReadMessage = lastCommonReadMessage
         }
 
@@ -2755,7 +2755,7 @@ import SwiftUI
                         NotificationPresenter.shared().dismiss()
 
                         let outputs = AiSummaryController.shared.finalizeSummaryTask(forRoomInternalId: self.room.internalId)
-                        let summaryVC = AiSummaryViewController(summaryText: outputs.joined(separator: "\n\n---\n\n"))
+                        let summaryVC = AiSummaryViewController(summaryText: outputs.joined(separator: "\n\n---\n\n"), account: self.account)
                         let navController = UINavigationController(rootViewController: summaryVC)
                         self.present(navController, animated: true)
 
@@ -2938,7 +2938,9 @@ import SwiftUI
     private func getReactionShortcutMenu(for message: NCChatMessage, at indexPath: IndexPath) -> UIMenu {
         var reactionActions: [UIMenuElement] = []
 
-        for emoji in NCDatabaseManager.sharedInstance().activeAccount().frequentlyUsedEmojis {
+        let frequentlyUsedEmojis = NCDatabaseManager.sharedInstance().talkAccount(forAccountId: self.account.accountId)?.frequentlyUsedEmojis ?? []
+
+        for emoji in frequentlyUsedEmojis {
             // A reaction nobody used yet does not exist on the message, so it is only added by the action
             let reaction = message.reactionsArray().first(where: { $0.reaction == emoji }) ?? NCChatReaction(reaction: emoji)
 

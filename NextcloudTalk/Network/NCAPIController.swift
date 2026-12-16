@@ -140,7 +140,8 @@ class NCAPIController: NSObject, NKCommonDelegate {
                 cookieStorage.deleteCookie(cookie)
             }
         }
-        self.cookieStorages.removeValue(forKey: account.accountId)
+        // Keep the storage, releasing it while a request is still in flight (e.g. unregisterDevice) crashes in CFNetwork
+        // self.cookieStorages.removeValue(forKey: account.accountId)
     }
 
     internal func authHeader(forAccount account: TalkAccount) -> String? {
@@ -168,6 +169,20 @@ class NCAPIController: NSObject, NKCommonDelegate {
 
         NextcloudKit.shared.setup(account: account.accountId, user: account.user, userId: account.userId, password: token, urlBase: account.server, userAgent: NCAppBranding.userAgent(), nextcloudVersion: serverCapabilities.versionMajor, delegate: self)
     }
+
+    /// Avatars get their own image cache, so large file previews and GIFs in the shared one can't evict them.
+    static let avatarImageCache: SDImageCache = {
+        let cache = SDImageCache(namespace: "avatars")
+        cache.config.shouldDisableiCloud = true
+        cache.config.maxDiskSize = 50 * 1024 * 1024
+        cache.config.maxDiskAge = 60 * 60 * 24 * 7 * 4 // 4 weeks
+
+        // We expire the cache once on app launch, see AppDelegate
+        cache.config.shouldRemoveExpiredDataWhenTerminate = false
+        cache.config.shouldRemoveExpiredDataWhenEnterBackground = false
+
+        return cache
+    }()
 
     private func initImageDownloaders() {
         // The defaults for the shared url cache are very low, use some sane values for caching. Apple only caches assets <= 5% of the available space.
@@ -1813,10 +1828,10 @@ class NCAPIController: NSObject, NKCommonDelegate {
     // MARK: - Core
 
     @nonobjc
-    func getAppPasswordOnetime(forServer server: String, withUsername username: String, andOnetimeToken onetimeToken: String, completionBlock: @escaping (_ permanentAppToken: String?) -> Void) {
-        let appPasswordRoute = "\(server)/ocs/v2.php/core/getapppassword-onetime"
+    func getAppPassword(forServer server: String, withUsername username: String, andPassword password: String, isOnetimeToken: Bool = false, completionBlock: @escaping (_ permanentAppToken: String?) -> Void) {
+        let appPasswordRoute = "\(server)/ocs/v2.php/core/getapppassword\(isOnetimeToken ? "-onetime" : "")"
 
-        let credentialsString = "\(username):\(onetimeToken)"
+        let credentialsString = "\(username):\(password)"
         let authHeader = "Basic \(credentialsString.data(using: .utf8)!.base64EncodedString())"
 
         let configuration = URLSessionConfiguration.default
@@ -2419,6 +2434,24 @@ class NCAPIController: NSObject, NKCommonDelegate {
         }
     }
 
+    public func resolveReferences(forUrlStrings referenceUrls: [String], forAccount account: TalkAccount, completionBlock: @escaping (_ references: [String: [String: Any]]?, _ error: OcsError?) -> Void) {
+        guard let apiSessionManager = self.getAPISessionManager(forAccountId: account.accountId)
+        else { return }
+
+        let urlString = "\(account.server)/ocs/v2.php/references/resolve"
+        let parameters: [String: Any] = ["references": referenceUrls, "limit": referenceUrls.count]
+
+        apiSessionManager.postOcs(urlString, account: account, parameters: parameters) { ocsResponse, ocsError in
+            if let ocsResponse {
+                // Links that can't be resolved come back as null
+                let references = (ocsResponse.dataDict?["references"] as? [String: Any])?.compactMapValues { $0 as? [String: Any] }
+                completionBlock(references ?? [:], nil)
+            } else {
+                completionBlock(nil, ocsError)
+            }
+        }
+    }
+
     // MARK: - Recording
 
     public func startRecording(inRoom token: String, forAccount account: TalkAccount, completionBlock: @escaping (_ error: Error?) -> Void) {
@@ -2692,6 +2725,7 @@ class NCAPIController: NSObject, NKCommonDelegate {
                                     setReadMarker: Bool,
                                     markNotificationsAsRead: Bool,
                                     updateStatus: Bool = true,
+                                    prefetch: Bool = false,
                                     forAccount account: TalkAccount,
                                     completionBlock: @escaping (_ messages: [[String: Any]]?, _ lastKnownMessage: Int, _ lastCommonReadMessage: Int, _ error: OcsError?, _ statusCode: Int) -> Void) -> URLSessionDataTask? {
 
@@ -2707,7 +2741,7 @@ class NCAPIController: NSObject, NKCommonDelegate {
             limitParameter = kReceivedChatMessagesLimit
         }
 
-        let parameters: [String: Any] = [
+        var parameters: [String: Any] = [
             "lookIntoFuture": history ? 0 : 1,
             "limit": min(kReceivedChatMessagesLimit, limitParameter),
             "timeout": timeout ? 30 : 0,
@@ -2719,6 +2753,11 @@ class NCAPIController: NSObject, NKCommonDelegate {
             "noStatusUpdate": updateStatus ? 0 : 1,
             "threadId": threadId
         ]
+
+        // Ignored by the server, only lets background fetches be told apart in access logs
+        if prefetch {
+            parameters["prefetch"] = 1
+        }
 
         let apiSessionManager: NCAPISessionManager?
 
@@ -3177,8 +3216,26 @@ class NCAPIController: NSObject, NKCommonDelegate {
         }
     }
 
+    /// Permissions of a share created through the files sharing API.
+    public struct SharePermissions: OptionSet {
+        public let rawValue: Int
+
+        public init(rawValue: Int) {
+            self.rawValue = rawValue
+        }
+
+        public static let read = SharePermissions(rawValue: 1)
+        public static let update = SharePermissions(rawValue: 2)
+        public static let create = SharePermissions(rawValue: 4)
+        public static let delete = SharePermissions(rawValue: 8)
+        public static let share = SharePermissions(rawValue: 16)
+
+        public static let all: SharePermissions = [.read, .update, .create, .delete, .share]
+    }
+
+    /// - Parameter permissions: Without them the server applies its default share permissions.
     // swiftlint:disable:next function_parameter_count
-    public func shareFileOrFolder(forAccount account: TalkAccount, atPath path: String, toRoom token: String, withTalkMetaData talkMetaData: [String: Any]?, withReferenceId referenceId: String?, completionBlock: @escaping (_ error: Error?) -> Void) {
+    public func shareFileOrFolder(forAccount account: TalkAccount, atPath path: String, toRoom token: String, withTalkMetaData talkMetaData: [String: Any]?, withReferenceId referenceId: String?, permissions: SharePermissions? = nil, completionBlock: @escaping (_ error: Error?) -> Void) {
         guard let apiSessionManager = self.getAPISessionManager(forAccountId: account.accountId)
         else {
             completionBlock(ApiControllerError.preconditionError)
@@ -3195,6 +3252,10 @@ class NCAPIController: NSObject, NKCommonDelegate {
 
         if let referenceId {
             parameters["referenceId"] = referenceId
+        }
+
+        if let permissions {
+            parameters["permissions"] = permissions.rawValue
         }
 
         if let talkMetaData, let jsonData = try? JSONSerialization.data(withJSONObject: talkMetaData), let jsonString = String(data: jsonData, encoding: .utf8) {
@@ -3324,14 +3385,15 @@ class NCAPIController: NSObject, NKCommonDelegate {
         ]
 
         apiSessionManager.postOcs(urlString, account: account, parameters: parameters) { ocsResponse, ocsError in
+            // The OcsError itself is passed on, callers need its status code to detect a 501
             guard let dataDict = ocsResponse?.dataDict else {
-                completionBlock(nil, nil, ocsError?.underlyingError)
+                completionBlock(nil, nil, ocsError)
                 return
             }
 
             let folder = dataDict["folder"] as? String
             let renames = dataDict["renames"] as? [[String: String]]
-            completionBlock(folder, renames, ocsError?.underlyingError)
+            completionBlock(folder, renames, ocsError)
         }
     }
 
@@ -3377,9 +3439,10 @@ class NCAPIController: NSObject, NKCommonDelegate {
     // MARK: - Async/Await wrapper for file uploads
 
     @MainActor
-    public func shareFileOrFolder(forAccount account: TalkAccount, atPath path: String, toRoom token: String, withTalkMetaData talkMetaData: [String: Any]?, withReferenceId referenceId: String?) async throws {
+    // swiftlint:disable:next function_parameter_count
+    public func shareFileOrFolder(forAccount account: TalkAccount, atPath path: String, toRoom token: String, withTalkMetaData talkMetaData: [String: Any]?, withReferenceId referenceId: String?, permissions: SharePermissions? = nil) async throws {
         return try await withCheckedThrowingContinuation { continuation in
-            shareFileOrFolder(forAccount: account, atPath: path, toRoom: token, withTalkMetaData: talkMetaData, withReferenceId: referenceId) { error in
+            shareFileOrFolder(forAccount: account, atPath: path, toRoom: token, withTalkMetaData: talkMetaData, withReferenceId: referenceId, permissions: permissions) { error in
                 if let error {
                     continuation.resume(throwing: error)
                 } else {
@@ -3688,10 +3751,15 @@ class NCAPIController: NSObject, NKCommonDelegate {
             // We want to refresh our cache when the NSURLCache determines that the resource is not fresh anymore
             // see: https://github.com/SDWebImage/SDWebImage/wiki/Common-Problems#handle-image-refresh
             // Could be removed when all conversations have a avatarVersion, see https://github.com/nextcloud/spreed/issues/9320
-            options = [.retryFailed, .refreshCached]
+            options = [.retryFailed, .refreshCached, .queryDiskDataSync]
         }
 
-        return SDWebImageManager.shared.loadImage(with: url, options: options, context: [.downloadRequestModifier: requestModifier], progress: nil) { image, _, error, _, _, _ in
+        let context: [SDWebImageContextOption: Any] = [
+            .downloadRequestModifier: requestModifier,
+            .imageCache: Self.avatarImageCache
+        ]
+
+        return SDWebImageManager.shared.loadImage(with: url, options: options, context: context, progress: nil) { image, _, error, _, _, _ in
             if let error {
                 // When the request was cancelled before completing, we expect no completion handler to be called
                 if (error as NSError).code != SDWebImageError.cancelled.rawValue {
@@ -3736,6 +3804,7 @@ class NCAPIController: NSObject, NKCommonDelegate {
         // Make sure we get at least a 120x120 image when retrieving an SVG with SVGKit
         let context: [SDWebImageContextOption: Any] = [
             .downloadRequestModifier: requestModifier,
+            .imageCache: Self.avatarImageCache,
             .imageThumbnailPixelSize: CGSize(width: 120, height: 120)
         ]
 
@@ -3813,6 +3882,7 @@ class NCAPIController: NSObject, NKCommonDelegate {
         // Make sure we get at least a 120x120 image when retrieving an SVG with SVGKit
         let context: [SDWebImageContextOption: Any] = [
             .downloadRequestModifier: requestModifier,
+            .imageCache: Self.avatarImageCache,
             .imageThumbnailPixelSize: CGSize(width: 120, height: 120)
         ]
 
@@ -3974,7 +4044,7 @@ class NCAPIController: NSObject, NKCommonDelegate {
 
     public func authenticationChallenge(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         // The pinning check
-        if CCCertificate.sharedManager().checkTrustedChallenge(challenge) {
+        if NCCertificate.shared.checkTrustedChallenge(challenge) {
             completionHandler(.useCredential, URLCredential(trust: challenge.protectionSpace.serverTrust!))
         } else {
             completionHandler(.performDefaultHandling, nil)
