@@ -41,7 +41,7 @@ public enum NCExternalSignalingSendMessageStatus {
     case applicationError
 }
 
-@objcMembers public class NCExternalSignalingController: NSObject, URLSessionWebSocketDelegate, CCCertificateDelegate {
+@objcMembers public class NCExternalSignalingController: NSObject, URLSessionWebSocketDelegate {
 
     public weak var delegate: NCExternalSignalingControllerDelegate?
 
@@ -68,6 +68,7 @@ public enum NCExternalSignalingSendMessageStatus {
     private let webSocketTimeoutInterval = 15.0
 
     private var webSocket: URLSessionWebSocketTask?
+    private var webSocketSession: URLSession?
     private var serverUrl: String
     private var ticket: String
     private var resumeId: String?
@@ -87,6 +88,7 @@ public enum NCExternalSignalingSendMessageStatus {
     private var reconnectInterval: Int = 0
     private var reconnectTimer: Timer?
     private var disconnectTime: TimeInterval?
+    private var waitingForCertificateAcceptance = false
 
     init(account: TalkAccount, serverUrl: String, ticket: String) {
         self.account = account
@@ -97,6 +99,8 @@ public enum NCExternalSignalingSendMessageStatus {
         self.serverUrl = NCExternalSignalingController.getWebSocketUrl(forServer: serverUrl)
 
         super.init()
+
+        NotificationCenter.default.addObserver(self, selector: #selector(certificateAccepted(notification:)), name: .NCCertificateAccepted, object: nil)
 
         self.reconnectInterval = self.initialReconnectInterval
         self.connect()
@@ -141,6 +145,7 @@ public enum NCExternalSignalingSendMessageStatus {
 
         self.invalidateReconnectionTimer()
 
+        self.waitingForCertificateAcceptance = false
         self.disconnected = false
         self.nextMessageId = 1
         self.messagesWithCompletionBlock = []
@@ -161,6 +166,7 @@ public enum NCExternalSignalingSendMessageStatus {
         }
 
         let webSocket = wsSession.webSocketTask(with: wsRequest)
+        self.webSocketSession = wsSession
         self.webSocket = webSocket
 
         webSocket.resume()
@@ -273,6 +279,9 @@ public enum NCExternalSignalingSendMessageStatus {
     func resetWebSocket() {
         self.webSocket?.cancel()
         self.webSocket = nil
+        // The session retains its delegate until invalidated
+        self.webSocketSession?.invalidateAndCancel()
+        self.webSocketSession = nil
         self.helloResponseReceived = false
         self.joinedRoomToken = nil
         self.helloMessage?.ignoreCompletionBlock()
@@ -1032,10 +1041,22 @@ public enum NCExternalSignalingSendMessageStatus {
         }
     }
 
-    // MARK: - CCCertificateDelegate
+    // MARK: - Certificates
 
-    public func trustedCerticateAccepted() {
-        self.reconnect()
+    // Not a certificate delegate, as the alert for this host may have been presented by someone else
+    func certificateAccepted(notification: Notification) {
+        guard let acceptedHost = notification.userInfo?[NCCertificate.hostKey] as? String,
+              let host = URL(string: self.serverUrl)?.host,
+              host.caseInsensitiveCompare(acceptedHost) == .orderedSame
+        else { return }
+
+        DispatchQueue.main.async {
+            guard self.waitingForCertificateAcceptance else { return }
+
+            NCLog.log("Certificate accepted for \(host), connecting")
+            self.reconnectInterval = self.initialReconnectInterval
+            self.connect()
+        }
     }
 
     // MARK: - NSURLSessionWebSocketDelegate
@@ -1066,12 +1087,17 @@ public enum NCExternalSignalingSendMessageStatus {
             if let error = error as? URLError, error.code == .serverCertificateUntrusted {
                 NCLog.log("WebSocket session didCompleteWithError: \(NCLog.errorCode(error))")
 
+                // No automatic retry, but marked as disconnected so foregrounding or joining a call retries (and asks again)
+                self.invalidateReconnectionTimer()
+                self.resetWebSocket()
+                self.waitingForCertificateAcceptance = true
+
                 DispatchQueue.main.async {
-                    CCCertificate.sharedManager()
+                    NCCertificate.shared
                         .presentViewControllerCertificate(
-                            withTitle: error.localizedDescription,
+                            withError: error as NSError,
                             viewController: NCUserInterfaceController.sharedInstance().mainViewController,
-                            delegate: self)
+                            delegate: nil)
                 }
 
                 return
@@ -1086,7 +1112,7 @@ public enum NCExternalSignalingSendMessageStatus {
 
     public func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         // The pinning check
-        if CCCertificate.sharedManager().checkTrustedChallenge(challenge) {
+        if NCCertificate.shared.checkTrustedChallenge(challenge) {
             completionHandler(.useCredential, URLCredential(trust: challenge.protectionSpace.serverTrust!))
         } else {
             completionHandler(.performDefaultHandling, nil)

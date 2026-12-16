@@ -169,6 +169,9 @@
 /* No comment provided by engineer. */
 "Accept" = "Accept";
 
+/* Date when a certificate was accepted, e.g. 'Accepted on Oct 31, 2026' */
+"Accepted on %@" = "Accepted on %@";
+
 /* Shown in the attachment sheet when the photo library can not be used */
 "Access to your photos is restricted on this device" = "Access to your photos is restricted on this device";
 
@@ -641,6 +644,12 @@
 "Capabilities" = "Capabilities";
 
 /* No comment provided by engineer. */
+"Certificates" = "Certificates";
+
+/* No comment provided by engineer. */
+"Certificates you chose to trust for servers whose identity could not be verified. Each certificate is only trusted for the server it was accepted for." = "Certificates you chose to trust for servers whose identity could not be verified. Each certificate is only trusted for the server it was accepted for.";
+
+/* No comment provided by engineer. */
 "Change password" = "Change password";
 
 /* No comment provided by engineer. */
@@ -738,6 +747,9 @@
 
 /* No comment provided by engineer. */
 "Copy" = "Copy";
+
+/* No comment provided by engineer. */
+"Copy link" = "Copy link";
 
 /* No comment provided by engineer. */
 "Copy message link" = "Copy message link";
@@ -887,6 +899,9 @@
 "Could not start group conversation" = "Could not start group conversation";
 
 /* No comment provided by engineer. */
+"Could not switch to the other conversation" = "Could not switch to the other conversation";
+
+/* No comment provided by engineer. */
 "Could not take the photo" = "Could not take the photo";
 
 /* No comment provided by engineer. */
@@ -1031,6 +1046,9 @@
 "Do you really want to log out from this account?" = "Do you really want to log out from this account?";
 
 /* No comment provided by engineer. */
+"Do you really want to remove the certificate for “%@”? It will remain trusted until the app is restarted." = "Do you really want to remove the certificate for “%@”? It will remain trusted until the app is restarted.";
+
+/* No comment provided by engineer. */
 "Do you really want to remove this account?" = "Do you really want to remove this account?";
 
 /* No comment provided by engineer. */
@@ -1065,6 +1083,9 @@
 
 /* Accessibility hint of the button that opens the attachment sheet */
 "Double tap to choose what to share" = "Double tap to choose what to share";
+
+/* No comment provided by engineer. */
+"Double tap to choose which screen share is shown" = "Double tap to choose which screen share is shown";
 
 /* No comment provided by engineer. */
 "Double tap to discard the changes" = "Double tap to discard the changes";
@@ -1118,6 +1139,9 @@
 "Double tap to lower hand" = "Double tap to lower hand";
 
 /* No comment provided by engineer. */
+"Double tap to minimize the video of the presenter" = "Double tap to minimize the video of the presenter";
+
+/* No comment provided by engineer. */
 "Double tap to open file browser" = "Double tap to open file browser";
 
 /* No comment provided by engineer. */
@@ -1137,6 +1161,9 @@
 
 /* No comment provided by engineer. */
 "Double tap to show or hide chat view" = "Double tap to show or hide chat view";
+
+/* No comment provided by engineer. */
+"Double tap to show the video of the presenter" = "Double tap to show the video of the presenter";
 
 /* No comment provided by engineer. */
 "Double tap to start a video call" = "Double tap to start a video call";
@@ -1519,6 +1546,9 @@
 /* No comment provided by engineer. */
 "Linked file" = "Linked file";
 
+/* Category of shared items in a conversation: messages containing links */
+"Links" = "Links";
+
 /* No comment provided by engineer. */
 "Load more results" = "Load more results";
 
@@ -1756,6 +1786,9 @@
 
 /* No comment provided by engineer. */
 "No" = "No";
+
+/* No comment provided by engineer. */
+"No accepted certificates" = "No accepted certificates";
 
 /* No comment provided by engineer. */
 "No actions available" = "No actions available";
@@ -2140,6 +2173,9 @@
 "Remove account" = "Remove account";
 
 /* No comment provided by engineer. */
+"Remove certificate" = "Remove certificate";
+
+/* No comment provided by engineer. */
 "Remove from favorites" = "Remove from favorites";
 
 /* No comment provided by engineer. */
@@ -2247,6 +2283,9 @@
 
 /* No comment provided by engineer. */
 "Scheduled messages" = "Scheduled messages";
+
+/* No comment provided by engineer. */
+"Screen share of %@" = "Screen share of %@";
 
 /* No comment provided by engineer. */
 "Screensharing stopped" = "Screensharing stopped";
@@ -2389,7 +2428,7 @@
 /* Menu entry in the media viewer to open all pictures and videos of the conversation */
 "Show all media" = "Show all media";
 
-/* Menu entry in the media viewer to show the message of the shown media in the chat */
+/* Context menu action to show a shared item in the conversation */
 "Show in chat" = "Show in chat";
 
 /* No comment provided by engineer. */
@@ -2574,6 +2613,9 @@
 
 /* No comment provided by engineer. */
 "The camera is not available right now" = "The camera is not available right now";
+
+/* No comment provided by engineer. */
+"The certificate of this server has changed since you last accepted it. Do you want to connect to the server anyway?" = "The certificate of this server has changed since you last accepted it. Do you want to connect to the server anyway?";
 
 /* No comment provided by engineer. */
 "The password is wrong" = "The password is wrong";
@@ -2808,6 +2850,9 @@
 
 /* Join a call in video call mode */
 "Video call" = "Video call";
+
+/* Accessibility label of the presenter video shown during a screen share */
+"Video of %@" = "Video of %@";
 
 /* No comment provided by engineer. */
 "Video message could not be recorded" = "Video message could not be recorded";

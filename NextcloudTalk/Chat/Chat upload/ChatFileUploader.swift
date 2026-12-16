@@ -270,28 +270,44 @@ enum ChatFileUploader {
     }
 
     static func resolveDestination(in room: NCRoom, account: TalkAccount, fileName: String, allowUpdate: Bool) async throws -> ChatFileUploadDestination {
-        guard room.supportsConversationSubfolders else {
-            do {
-                let uniqueName = try await NCAPIController.sharedInstance().uniqueNameForFileUpload(withName: fileName, isOriginalName: true, forAccount: account)
+        let draftFolder: String?
 
-                return .attachmentFolder(serverPath: uniqueName.fileServerPath, serverURL: uniqueName.fileServerURL)
-            } catch {
-                throw ChatFileUploadError.destinationUnavailable(underlyingError: error)
-            }
-        }
-
-        let draftFolder = try await self.probeDraftFolder(for: room,
+        if room.supportsConversationSubfolders {
+            draftFolder = try await self.probeDraftFolder(for: room,
                                                           account: account,
                                                           fileNames: [fileName],
                                                           allowUpdate: allowUpdate)
+        } else {
+            draftFolder = nil
+        }
+
+        // No conversation subfolders, or the server answered 501 on the probe: the attachment folder is used then
+        guard let draftFolder else {
+            return try await self.attachmentFolderDestination(fileName: fileName, account: account)
+        }
 
         return try await self.draftFolderDestination(in: draftFolder, fileName: fileName, account: account)
     }
 
+    private static func attachmentFolderDestination(fileName: String, account: TalkAccount) async throws -> ChatFileUploadDestination {
+        do {
+            let uniqueName = try await NCAPIController.sharedInstance().uniqueNameForFileUpload(withName: fileName, isOriginalName: true, forAccount: account)
+
+            return .attachmentFolder(serverPath: uniqueName.fileServerPath, serverURL: uniqueName.fileServerURL)
+        } catch {
+            throw ChatFileUploadError.destinationUnavailable(underlyingError: error)
+        }
+    }
+
     /// Makes sure the conversation subfolder exists and returns the draft folder to upload into.
-    static func probeDraftFolder(for room: NCRoom, account: TalkAccount, fileNames: [String], allowUpdate: Bool) async throws -> String {
+    ///
+    /// - Returns: nil when the server answers 501 despite the capability, the attachment folder is used then.
+    static func probeDraftFolder(for room: NCRoom, account: TalkAccount, fileNames: [String], allowUpdate: Bool) async throws -> String? {
         do {
             return try await NCAPIController.sharedInstance().probeConversationAttachmentFolder(inRoom: room.token, withFileNames: fileNames, allowUpdate: allowUpdate, forAccount: account).folder
+        } catch let error as OcsError where error.responseStatusCode == 501 {
+            NCLog.log("Conversation subfolders not implemented, using the attachment folder")
+            return nil
         } catch {
             throw ChatFileUploadError.destinationUnavailable(underlyingError: error)
         }
@@ -401,14 +417,21 @@ enum ChatFileUploader {
                                                                    allowUpdate: allowUpdate,
                                                                    forAccount: account)
             case .attachmentFolder(let serverPath, _):
-                // The files sharing API has no way to grant update permissions, which is why the
-                // option is not offered at all without conversation subfolders.
+                // The user only picks view only or editable with conversation subfolder capability, so only a 501 fallback sends permissions
+                var permissions: NCAPIController.SharePermissions?
+
+                if let room = NCDatabaseManager.sharedInstance().room(withToken: token, forAccountId: account.accountId),
+                   room.supportsConversationSubfolders {
+                    permissions = allowUpdate ? [.read, .update, .share] : [.read, .share]
+                }
+
                 do {
                     try await apiController.shareFileOrFolder(forAccount: account,
                                                               atPath: serverPath,
                                                               toRoom: token,
                                                               withTalkMetaData: talkMetaData,
-                                                              withReferenceId: referenceId)
+                                                              withReferenceId: referenceId,
+                                                              permissions: permissions)
                 } catch where NCAPIController.isAlreadyShared(error, canShare: true) {
                     // The file was just uploaded by the user, so the right to share is there: 403 means an earlier
                     // attempt already shared it
