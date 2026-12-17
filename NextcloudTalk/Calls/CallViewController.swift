@@ -552,7 +552,7 @@ class CallViewController: UIViewController,
         guard let token = notification.userInfo?["roomToken"] as? String, token == self.room.token
         else { return }
 
-        self.hangup(forAll: (room.type == .oneToOne))
+        self.hangup(forAll: self.shouldEndCallForAll)
     }
 
     func providerWantsToUpgradeToVideoCall(notification: NSNotification) {
@@ -2380,7 +2380,12 @@ class CallViewController: UIViewController,
     }
 
     @IBAction func hangupButtonPressed(_ sender: Any) {
-        self.hangup(forAll: (room.type == .oneToOne))
+        self.hangup(forAll: self.shouldEndCallForAll)
+    }
+
+    // In 1:1 calls, end the call for everyone unless the user has another session in the call
+    private var shouldEndCallForAll: Bool {
+        return room.type == .oneToOne && !(callController?.hasOtherOwnSessionInCall ?? false)
     }
 
     func hangup(forAll forAllParticipants: Bool) {
