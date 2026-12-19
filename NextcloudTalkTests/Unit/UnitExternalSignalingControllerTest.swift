@@ -6,6 +6,19 @@
 import XCTest
 @testable import NextcloudTalk
 
+private final class LeaveRecordingDelegate: NSObject, NCExternalSignalingControllerDelegate {
+    var leftSessions = [[String]]()
+
+    func externalSignalingController(_ externalSignalingController: NCExternalSignalingController, didReceivedSignalingMessage signalingMessageDict: [AnyHashable: Any]) {}
+    func externalSignalingController(_ externalSignalingController: NCExternalSignalingController, didReceivedParticipantListMessage participantListMessageDict: [AnyHashable: Any]) {}
+    func externalSignalingController(_ externalSignalingController: NCExternalSignalingController, didReceiveLeaveOfSessions sessionIds: [String]) {
+        leftSessions.append(sessionIds)
+    }
+    func externalSignalingControllerShouldRejoinCall(_ externalSignalingController: NCExternalSignalingController) {}
+    func externalSignalingControllerWillRejoinCall(_ externalSignalingController: NCExternalSignalingController) {}
+    func externalSignalingController(_ externalSignalingController: NCExternalSignalingController, shouldSwitchToCall roomToken: String) {}
+}
+
 // Covers `joinedRoomToken`, the state the chat relay is gated on: the signaling server only relays
 // the room our session actually joined, so anything else (a capability, `currentRoom`) is not enough.
 final class UnitExternalSignalingControllerTest: TestBaseRealm {
@@ -116,6 +129,29 @@ final class UnitExternalSignalingControllerTest: TestBaseRealm {
         drainMainQueue()
     }
 
+    func testNewSessionDropsParticipantsOfTheOldSession() throws {
+        signalingController.helloResponseReceived(messageDict: helloMessage(withSessionId: "session-1"))
+        signalingController.roomMessageReceived(messageDict: roomMessage(withRoomToken: "joinedToken"))
+        signalingController.processRoomEvent(eventDict: ["target": "room", "type": "join", "join": [["sessionid": "other-old", "userid": "other"]]])
+        XCTAssertNotNil(signalingController.getParticipant(fromSessionId: "other-old"))
+
+        // Resumed: the server kept us in the room, so the participants stay
+        signalingController.helloResponseReceived(messageDict: helloMessage(withSessionId: "session-1"))
+        XCTAssertNotNil(signalingController.getParticipant(fromSessionId: "other-old"))
+
+        // Not resumed: the old session and what we knew about its room are gone. The re-join of the same
+        // room does not change `currentRoom`, so the room message alone would keep the old entries.
+        signalingController.helloResponseReceived(messageDict: helloMessage(withSessionId: "session-2"))
+        XCTAssertNil(signalingController.getParticipant(fromSessionId: "other-old"))
+
+        signalingController.roomMessageReceived(messageDict: roomMessage(withRoomToken: "joinedToken"))
+        signalingController.processRoomEvent(eventDict: ["target": "room", "type": "join", "join": [["sessionid": "other-new", "userid": "other"]]])
+        XCTAssertNil(signalingController.getParticipant(fromSessionId: "other-old"))
+        XCTAssertNotNil(signalingController.getParticipant(fromSessionId: "other-new"))
+
+        drainMainQueue()
+    }
+
     func testAlreadyJoinedErrorIsTreatedAsJoined() throws {
         signalingController.roomMessageReceived(messageDict: roomMessage(withRoomToken: "joinedToken"))
         signalingController.resetWebSocket()
@@ -158,4 +194,77 @@ final class UnitExternalSignalingControllerTest: TestBaseRealm {
         XCTAssertEqual(payload["substream"] as? Int, 0)
         XCTAssertEqual(payload["temporal"] as? Int, 2)
     }
+
+    // MARK: - Leave events
+
+    func testLeaveForwardsOtherSessionsToTheDelegateButNotTheOwnSession() throws {
+        let delegate = LeaveRecordingDelegate()
+        signalingController.delegate = delegate
+        signalingController.helloResponseReceived(messageDict: helloMessage(withSessionId: "session-own"))
+
+        // "session-a" is not in the participants map, the call still needs to hear about it
+        signalingController.processRoomEvent(eventDict: ["type": "leave", "leave": ["session-own", "session-a"]])
+        XCTAssertEqual(delegate.leftSessions, [["session-a"]])
+
+        // Only the own session left: nothing to tell the call
+        signalingController.processRoomEvent(eventDict: ["type": "leave", "leave": ["session-own"]])
+        XCTAssertEqual(delegate.leftSessions.count, 1)
+
+        drainMainQueue()
+    }
+
+    func testLeaveRemovesSessionsListedAfterAnUnknownSession() throws {
+        signalingController.processRoomEvent(eventDict: ["type": "join", "join": [
+            ["sessionid": "session-a", "userid": "user-a"],
+            ["sessionid": "session-b", "userid": "user-b"]
+        ]])
+        XCTAssertEqual(signalingController.participantsMap.count, 2)
+
+        signalingController.processRoomEvent(eventDict: ["type": "leave", "leave": ["session-unknown", "session-a", "session-b"]])
+        XCTAssertTrue(signalingController.participantsMap.isEmpty)
+    }
+
+    // MARK: - Control messages
+
+    // Content of a "control" message as sent by web, its data has no type
+    private func forceMuteControlMessage(fromSessionId: String, peerId: String) -> [AnyHashable: Any] {
+        return [
+            "sender": ["type": "session", "sessionid": fromSessionId],
+            "data": ["action": "forceMute", "peerId": peerId]
+        ]
+    }
+
+    func testControlMessageWithoutTypeIsForwardedToDelegate() throws {
+        let delegate = SignalingControllerDelegateMock()
+        signalingController.delegate = delegate
+
+        signalingController.messageReceived(messageDict: forceMuteControlMessage(fromSessionId: "moderator", peerId: "own"))
+
+        XCTAssertEqual(delegate.receivedSignalingMessages.count, 1)
+    }
+
+    func testForceMuteControlMessageIsParsed() throws {
+        let messageDict = forceMuteControlMessage(fromSessionId: "moderator", peerId: "own")
+        let message = NCSignalingMessage.messageFromExternalSignalingJSONDictionary(messageDict)
+        let controlMessage = try XCTUnwrap(message as? NCControlMessage)
+
+        XCTAssertEqual(controlMessage.messageType(), .control)
+        XCTAssertEqual(controlMessage.from, "moderator")
+        XCTAssertEqual(controlMessage.payload["action"] as? String, "forceMute")
+        XCTAssertEqual(controlMessage.payload["peerId"] as? String, "own")
+    }
+}
+
+private class SignalingControllerDelegateMock: NSObject, NCExternalSignalingControllerDelegate {
+    var receivedSignalingMessages = [[AnyHashable: Any]]()
+
+    func externalSignalingController(_ externalSignalingController: NCExternalSignalingController, didReceivedSignalingMessage signalingMessageDict: [AnyHashable: Any]) {
+        receivedSignalingMessages.append(signalingMessageDict)
+    }
+
+    func externalSignalingController(_ externalSignalingController: NCExternalSignalingController, didReceivedParticipantListMessage participantListMessageDict: [AnyHashable: Any]) {}
+    func externalSignalingController(_ externalSignalingController: NCExternalSignalingController, didReceiveLeaveOfSessions sessionIds: [String]) {}
+    func externalSignalingControllerShouldRejoinCall(_ externalSignalingController: NCExternalSignalingController) {}
+    func externalSignalingControllerWillRejoinCall(_ externalSignalingController: NCExternalSignalingController) {}
+    func externalSignalingController(_ externalSignalingController: NCExternalSignalingController, shouldSwitchToCall roomToken: String) {}
 }

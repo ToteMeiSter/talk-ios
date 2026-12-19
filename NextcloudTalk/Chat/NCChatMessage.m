@@ -20,6 +20,7 @@ NSString * const kMessageTypeVoiceMessage   = @"voice-message";
 NSString * const kSharedItemTypeAudio       = @"audio";
 NSString * const kSharedItemTypeDeckcard    = @"deckcard";
 NSString * const kSharedItemTypeFile        = @"file";
+NSString * const kSharedItemTypeLink        = @"link";
 NSString * const kSharedItemTypeLocation    = @"location";
 NSString * const kSharedItemTypeMedia       = @"media";
 NSString * const kSharedItemTypeOther       = @"other";
@@ -552,8 +553,10 @@ NSString * const kSharedItemTypePinned      = @"pinned";
         RLMRealm *realm = [RLMRealm defaultRealm];
 
         void (^update)(void) = ^void(){
-            NCChatMessage *managedMessage = [NCChatMessage objectsWhere:@"internalId = %@", self.internalId].firstObject;
-            [NCChatMessage updateChatMessage:managedMessage withChatMessage:self isRoomLastMessage:NO];
+            // Only update the stored message's preview size, self can be an outdated copy (e.g. loaded before a reaction was stored)
+            if (!self.realm) {
+                [[NCChatMessage objectsWhere:@"internalId = %@", self.internalId].firstObject setPreviewImageSize:size];
+            }
         };
 
         if ([realm inWriteTransaction]) {
