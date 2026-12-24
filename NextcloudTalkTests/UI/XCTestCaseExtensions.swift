@@ -35,7 +35,7 @@ extension XCTestCase {
                 XCTFail("Timed out waiting for either element to exist.")
                 break
             }
-            usleep(500)
+            usleep(200_000)
         }
 
         if elementA.exists {
@@ -50,66 +50,29 @@ extension XCTestCase {
     }
 
     @discardableResult
-    func launchAndLogin() -> XCUIApplication {
+    func launchApp(with arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
 
         app.launchArguments += ["-AppleLanguages", "(en-US)"]
         app.launchArguments += ["-AppleLocale", "\"en-US\""]
         app.launchArguments += ["-TestEnvironment"]
+        app.launchArguments += arguments
         app.launch()
 
-        let accountSwitcherButton = app.buttons["LoadedProfileButton"]
-        let serverAddressHttpsTextField = app.textFields["Server address https://…"]
+        return app
+    }
 
-        // Wait shortly until the app is fully started
-        let foundElement = waitForEitherElementToExist(accountSwitcherButton, serverAddressHttpsTextField, TestConstants.timeoutLong)
-
-        // When the account switcher button exists, we have atleast one account configured
-        if foundElement == accountSwitcherButton {
-            return app
-        }
-
-        serverAddressHttpsTextField.tap()
-        serverAddressHttpsTextField.typeText(TestConstants.server)
-
-        let loginButton = app.buttons["Log in"]
-        XCTAssert(loginButton.waitForExistence(timeout: TestConstants.timeoutLong))
-        loginButton.tap()
-
-        let loginWebview = app.webViews["interactiveWebLoginView"]
-        waitForReady(object: loginWebview, timeout: TestConstants.timeoutLong)
-
-        // Wait for the login button to be available and to get enabled/hittable
-        let loginButtonWeb = loginWebview.buttons["Log in"]
-        waitForReady(object: loginButtonWeb, timeout: TestConstants.timeoutLong)
-
-        loginButtonWeb.tap()
-
-        let usernameTextField = loginWebview.descendants(matching: .textField).firstMatch
-        let passwordTextField = loginWebview.descendants(matching: .secureTextField).firstMatch
-
-        XCTAssert(usernameTextField.waitForExistence(timeout: TestConstants.timeoutLong))
-        XCTAssert(passwordTextField.waitForExistence(timeout: TestConstants.timeoutLong))
-
-        usernameTextField.tap()
-        usernameTextField.typeText(TestConstants.username + "\n")
-
-        passwordTextField.tap()
-        passwordTextField.typeText(TestConstants.password + "\n")
-
-        let accountAccess = loginWebview.staticTexts["Account access"]
-        XCTAssert(accountAccess.waitForExistence(timeout: TestConstants.timeoutLong))
-
-        let grantAccessButton = loginWebview.buttons["Grant access"]
-        waitForReady(object: grantAccessButton, timeout: TestConstants.timeoutLong)
-
-        // Wait again for the webview to be ready
-        waitForReady(object: loginWebview)
-
-        grantAccessButton.tap()
+    // Starts with only the test account configured, independent of what previous tests left behind
+    @discardableResult
+    func launchAndLogin() -> XCUIApplication {
+        let app = launchApp(with: [
+            "-TestAccountServer", TestConstants.server,
+            "-TestAccountUser", TestConstants.username,
+            "-TestAccountPassword", TestConstants.password
+        ])
 
         // When the account switcher gets enabled, we have atleast 1 account in the app and are online
-        waitForReady(object: accountSwitcherButton, timeout: TestConstants.timeoutLong)
+        waitForReady(object: app.buttons["LoadedProfileButton"], timeout: TestConstants.timeoutLong)
 
         return app
     }

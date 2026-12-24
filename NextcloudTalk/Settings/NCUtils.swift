@@ -13,8 +13,6 @@ import AVFoundation
 
     private static let nextcloudScheme = "nextcloud:"
 
-    public static let isTestEnvironment = ProcessInfo.processInfo.arguments.contains("-TestEnvironment")
-
     public static func previewImage(forFileExtension fileExtension: String) -> String {
         return previewImage(forFileType: UTType(filenameExtension: fileExtension))
     }
@@ -137,6 +135,13 @@ import AVFoundation
 #endif
     }
 
+    public static func openFileInNextcloudApp(fileId: String) {
+        let activeAccount = NCDatabaseManager.sharedInstance().activeAccount()
+
+        // Since https://github.com/nextcloud/ios/pull/3983 the Files app ignores the path and looks the file up by the id at the end of the link
+        self.openFileInNextcloudApp(path: "", withFileLink: "\(activeAccount.server)/index.php/f/\(fileId)")
+    }
+
     public static func openFileInNextcloudAppOrBrowser(path: String, withFileLink link: String) {
 #if !APP_EXTENSION
         if self.isNextcloudAppInstalled() {
@@ -161,6 +166,72 @@ import AVFoundation
         let roomPrefix2 = "\(activeAccount.server)/index.php/call"
 
         return link.lowercased().contains(roomPrefix1) || link.lowercased().contains(roomPrefix2)
+    }
+
+    // Same as getMessageLinks in spreed (src/utils/message.ts), so the links match what the server indexed
+    private static let markdownCodeRegex = try? NSRegularExpression(pattern: "^```.*?^```|^~~~.*?^~~~|`[^`\\n]*`",
+                                                                     options: [.anchorsMatchLines, .dotMatchesLineSeparators])
+    private static let linkRegex = try? NSRegularExpression(pattern: #"(?:(?:\s|^)(https?://[-A-Z0-9+_.]+(?::[0-9]+)?(?:/[-A-Z0-9+&@#%?=~_|!:,.;()]*)*)(?=\s|$))|(?:\[[^\[\]\n]*\]\((https?://[-A-Z0-9+_.]+(?::[0-9]+)?(?:/[-A-Z0-9+&@#%?=~_|!:,.;()]*)*)\))"#,
+                                                            options: [.caseInsensitive, .anchorsMatchLines])
+
+    /// The unique plain and markdown links of a message, outside of code
+    public static func links(in text: String) -> [String] {
+        guard let markdownCodeRegex, let linkRegex else { return [] }
+
+        // Replace code with a non-whitespace character, so it does not create new link boundaries
+        let textWithoutCode = markdownCodeRegex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "`")
+
+        var links: [String] = []
+
+        for match in linkRegex.matches(in: textWithoutCode, range: NSRange(textWithoutCode.startIndex..., in: textWithoutCode)) {
+            let linkRange = match.range(at: 1).location != NSNotFound ? match.range(at: 1) : match.range(at: 2)
+
+            if let range = Range(linkRange, in: textWithoutCode) {
+                let link = String(textWithoutCode[range])
+
+                if !links.contains(link) {
+                    links.append(link)
+                }
+            }
+        }
+
+        return links
+    }
+
+    public static func instanceFileId(fromLink link: String) -> String? {
+        let activeAccount = NCDatabaseManager.sharedInstance().activeAccount()
+
+        return self.instanceFileId(fromLink: link, serverUrl: activeAccount.server)
+    }
+
+    // Accepts {server}[/index.php]/f/{id}, /apps/files/files/{id}?dir=… and /apps/files/?fileid={id}
+    public static func instanceFileId(fromLink link: String, serverUrl: String) -> String? {
+        let server = serverUrl.hasSuffix("/") ? String(serverUrl.dropLast()) : serverUrl
+
+        guard let serverRange = link.range(of: server, options: [.anchored, .caseInsensitive]),
+              let components = URLComponents(string: String(link[serverRange.upperBound...])),
+              components.path.hasPrefix("/")
+        else { return nil }
+
+        var segments = components.path.split(separator: "/").map(String.init)
+
+        if segments.first == "index.php" {
+            segments.removeFirst()
+        }
+
+        var fileId: String?
+
+        if segments.count == 2, segments[0] == "f" {
+            fileId = segments[1]
+        } else if segments.count == 4, segments[0...2] == ["apps", "files", "files"] {
+            fileId = segments[3]
+        } else if segments == ["apps", "files"] {
+            fileId = components.queryItems?.first(where: { $0.name == "fileid" })?.value
+        }
+
+        guard let fileId, !fileId.isEmpty, fileId.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+
+        return fileId
     }
 
     // MARK: - Date utils
@@ -314,6 +385,16 @@ import AVFoundation
         var digest = [UInt8](repeating: 0, count: Int(CC_SHA1_DIGEST_LENGTH))
         data.withUnsafeBytes {
             _ = CC_SHA1($0.baseAddress, CC_LONG(data.count), &digest)
+        }
+        let hexBytes = digest.map { String(format: "%02hhx", $0) }
+        return hexBytes.joined()
+    }
+
+    public static func sha256(fromString string: String) -> String {
+        let data = string.data(using: .utf8)!
+        var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
+        data.withUnsafeBytes {
+            _ = CC_SHA256($0.baseAddress, CC_LONG(data.count), &digest)
         }
         let hexBytes = digest.map { String(format: "%02hhx", $0) }
         return hexBytes.joined()

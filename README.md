@@ -54,11 +54,11 @@ You got stuck while working on a issue or need some pointers? Feel free to ask i
 
 We are using our own builds of the WebRTC library. They can be found in this [repository](https://github.com/nextcloud-releases/talk-clients-webrtc).
 
-Current version: [150.7871.0](https://github.com/nextcloud-releases/talk-clients-webrtc/releases/tag/150.7871.0).
+Current version: [155.8059.0](https://github.com/nextcloud-releases/talk-clients-webrtc/releases/tag/155.8059.0).
 
 ## Running tests locally
 
-The tests included in `talk-ios` require a running Nextcloud instance. To run this locally, make sure you have a working docker enviroment and run the file `start-instance-for-tests.sh` - this will install a Nextcloud instance, install Nextcloud Talk and wait for everything to be up and running. By default this uses the `main` branch of Nextcloud and NextcloudTalk. You can edit the file to specify a different branch (e.g. `stable33`).
+The tests included in `talk-ios` require a running Nextcloud instance. To run this locally, make sure you have a working docker enviroment and run the file `start-instance-for-tests.sh` - this will install a Nextcloud instance, install Nextcloud Talk and wait for everything to be up and running. By default this uses the `master` branch of Nextcloud and the `main` branch of Nextcloud Talk. You can edit the file to specify different branches (e.g. `stable33` for both).
 After that you can run the tests directly from Xcode or alternatively from the command line you can use:
 
 ```
